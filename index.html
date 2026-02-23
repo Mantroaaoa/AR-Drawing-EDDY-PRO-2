@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Tracing Studio Pro</title>
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#6200ee">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/hammer.js/2.0.8/hammer.min.js"></script>
+    <style>
+        :root { --primary: #6200ee; --accent: #03dac6; --bg: #000; --panel: #1e1e1e; }
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; background: var(--bg); overflow: hidden; font-family: sans-serif; color: white; }
+        
+        #container { width: 100vw; height: 100vh; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+        #photo { max-width: 100%; max-height: 100%; touch-action: none; transition: filter 0.3s; pointer-events: auto; }
+
+        /* UI & Gallery */
+        .ui-panel { position: fixed; bottom: 0; left: 0; right: 0; background: var(--panel); z-index: 100; padding: 15px; border-radius: 20px 20px 0 0; transition: 0.4s cubic-bezier(0.4, 0, 0.2, 1); }
+        .gallery-strip { display: flex; overflow-x: auto; gap: 12px; padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid #333; }
+        .thumb { width: 65px; height: 65px; border-radius: 10px; object-fit: cover; border: 2px solid transparent; flex-shrink: 0; background: #333; }
+        .thumb.active { border-color: var(--accent); }
+
+        .controls { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+        .btn { padding: 12px 18px; border-radius: 12px; border: none; font-size: 11px; font-weight: bold; cursor: pointer; color: white; background: #333; text-transform: uppercase; }
+        .btn-main { background: var(--primary); }
+        .btn-lock { background: #ff4757; flex-grow: 1; }
+
+        /* Lock Overlay */
+        #lockOverlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; display: none; z-index: 999; cursor: crosshair; }
+        #toast { position: fixed; top: 30px; left: 50%; transform: translateX(-50%); background: rgba(0,0,0,0.9); padding: 12px 25px; border-radius: 30px; font-size: 13px; display: none; z-index: 1001; border: 1px solid var(--accent); color: var(--accent); font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<div id="toast">MODE KUNCI AKTIF: Ketuk 3x Cepat untuk Buka</div>
+<div id="lockOverlay"></div>
+
+<div id="container">
+    <img id="photo" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='100' height='100' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' fill='%231e1e1e'/%3E%3Ctext x='50%25' y='50%25' dominant-baseline='middle' text-anchor='middle' fill='%23555' font-size='10'%3ETambah Foto%3C/text%3E%3C/svg%3E">
+</div>
+
+<div class="ui-panel" id="ui">
+    <div class="gallery-strip" id="gallery"></div>
+    <div class="controls">
+        <input type="file" id="upload" hidden accept="image/*" multiple>
+        <button class="btn btn-main" onclick="document.getElementById('upload').click()">+ FOTO</button>
+        <button class="btn" onclick="toggleOutline()">Outline</button>
+        <button class="btn" onclick="toggleInvert()">Invert</button>
+        <button class="btn" onclick="toggleFlip()">Mirror</button>
+        <button class="btn" onclick="resetTransform()">Reset</button>
+        <button class="btn btn-lock" onclick="startTracing()">KUNCI & JIPLAK</button>
+    </div>
+</div>
+
+<script>
+    if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('sw.js');
+    }
+
+    const photo = document.getElementById('photo');
+    const lockOverlay = document.getElementById('lockOverlay');
+    const ui = document.getElementById('ui');
+    const gallery = document.getElementById('gallery');
+    const toast = document.getElementById('toast');
+    
+    let isLocked = false, isOutline = false, isInvert = false, isFlip = false;
+    let scale = 1, lastScale = 1, posX = 0, posY = 0, lastPosX = 0, lastPosY = 0;
+
+    const mc = new Hammer(photo);
+    mc.get('pinch').set({ enable: true });
+    mc.on('pinchmove', (e) => { if(!isLocked) { scale = lastScale * e.scale; update(); } });
+    mc.on('pinchend', () => lastScale = scale);
+    mc.on('panmove', (e) => { if(!isLocked) { posX = lastPosX + e.deltaX; posY = lastPosY + e.deltaY; update(); } });
+    mc.on('panend', () => { lastPosX = posX; lastPosY = posY; });
+
+    function update() {
+        let flipVal = isFlip ? -1 : 1;
+        photo.style.transform = `translate(${posX}px, ${posY}px) scale(${scale * flipVal}, ${scale})`;
+    }
+
+    function toggleOutline() {
+        isOutline = !isOutline;
+        photo.style.filter = isOutline ? "grayscale(100%) contrast(1000%)" : "none";
+    }
+
+    function toggleInvert() {
+        isInvert = !isInvert;
+        photo.style.filter += isInvert ? " invert(100%)" : " invert(0%)";
+    }
+
+    function toggleFlip() { isFlip = !isFlip; update(); }
+    
+    function resetTransform() {
+        scale = 1; lastScale = 1; posX = 0; posY = 0; lastPosX = 0; lastPosY = 0;
+        update();
+    }
+
+    document.getElementById('upload').onchange = (e) => {
+        const files = Array.from(e.target.files);
+        files.forEach(file => {
+            const url = URL.createObjectURL(file);
+            const img = document.createElement('img');
+            img.src = url; img.className = 'thumb';
+            img.onclick = () => {
+                photo.src = url;
+                document.querySelectorAll('.thumb').forEach(t => t.classList.remove('active'));
+                img.classList.add('active');
+                resetTransform();
+            };
+            gallery.appendChild(img);
+        });
+    };
+
+    function startTracing() {
+        isLocked = true;
+        lockOverlay.style.display = "block";
+        ui.style.transform = "translateY(100%)";
+        toast.style.display = "block";
+        setTimeout(() => { toast.style.display = "none"; }, 4000);
+    }
+
+    lockOverlay.onclick = (e) => {
+        if (e.detail === 3) {
+            isLocked = false;
+            lockOverlay.style.display = "none";
+            ui.style.transform = "translateY(0)";
+            resetTransform();
+        }
+    };
+</script>
+</body>
+</html>
